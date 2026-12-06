@@ -1,5 +1,6 @@
 """Cuentas de ahorro y certificados de aportacion."""
 
+import json
 from datetime import date
 from decimal import Decimal
 
@@ -10,7 +11,15 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.api.v1.deps import get_current_socio, get_current_user, get_db, require_feature, require_operaciones
 from app.core.bitacora import registrar_accion
-from app.models.models import CertificadoAportacion, CuentaAhorro, Moneda, Socio, Usuario
+from app.models.models import (
+    CertificadoAportacion,
+    CuentaAhorro,
+    Moneda,
+    Notificacion,
+    NotificacionDestinatario,
+    Socio,
+    Usuario,
+)
 from app.services.comprobantes_movil import issue_receipt, receipt_payload
 from app.schemas.schemas import (
     CertificadoAportacionCreate,
@@ -18,11 +27,15 @@ from app.schemas.schemas import (
     CuentaAhorroCreate,
     CuentaAhorroEstadoUpdate,
     CuentaAhorroOut,
+    CuentaQrOut,
+    DestinatarioPreviewOut,
     MovimientoCuentaCreate,
     MovimientoCuentaOut,
     MonedaOut,
     TransferenciaCreate,
     TransferenciaOut,
+    TransferenciaTerceroCreate,
+    TransferenciaTerceroOut,
 )
 
 router = APIRouter()
@@ -568,3 +581,188 @@ def transferir_entre_cuentas_propias(
     if receipt_data is not None:
         result.comprobante = receipt_data
     return result
+
+
+@router.get(
+    "/cuentas/{cuenta_id}/qr",
+    response_model=CuentaQrOut,
+    summary="Generar payload QR para recibir transferencias en la cuenta",
+)
+def generar_qr_cuenta(
+    cuenta_id: int,
+    socio: Socio = Depends(get_current_socio),
+    db: Session = Depends(get_db),
+    _feature: Usuario = Depends(require_feature("banca_movil")),
+):
+    cuenta = db.execute(
+        select(CuentaAhorro)
+        .options(joinedload(CuentaAhorro.moneda))
+        .where(CuentaAhorro.id == cuenta_id, CuentaAhorro.socio_id == socio.id)
+    ).scalar_one_or_none()
+    if cuenta is None or cuenta.estado != "ACTIVA":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cuenta activa no encontrada")
+    titular = f"{socio.nombre} {socio.apellido}".strip()
+    moneda_cod = cuenta.moneda.codigo_iso if cuenta.moneda else "BOB"
+    qr_payload = json.dumps(
+        {
+            "tipo": "NEXACOOP_CUENTA_QR",
+            "cooperativa_id": socio.cooperativa_id,
+            "numero_cuenta": cuenta.numero,
+            "titular": titular,
+            "moneda": moneda_cod,
+        },
+        ensure_ascii=False,
+    )
+    return CuentaQrOut(
+        cuenta_id=cuenta.id,
+        numero=cuenta.numero,
+        titular=titular,
+        moneda_codigo=moneda_cod,
+        cooperativa_id=socio.cooperativa_id,
+        qr_payload=qr_payload,
+    )
+
+
+@router.get(
+    "/destinatario/buscar",
+    response_model=DestinatarioPreviewOut,
+    summary="Buscar cuenta destino por número dentro de la misma cooperativa",
+)
+def buscar_destinatario(
+    numero: str = Query(..., min_length=3, max_length=40),
+    socio: Socio = Depends(get_current_socio),
+    db: Session = Depends(get_db),
+    _feature: Usuario = Depends(require_feature("banca_movil")),
+):
+    cuenta = db.execute(
+        select(CuentaAhorro)
+        .join(Socio, Socio.id == CuentaAhorro.socio_id)
+        .options(joinedload(CuentaAhorro.moneda), joinedload(CuentaAhorro.socio))
+        .where(
+            CuentaAhorro.numero == numero.strip(),
+            Socio.cooperativa_id == socio.cooperativa_id,
+            CuentaAhorro.estado == "ACTIVA",
+        )
+    ).scalar_one_or_none()
+    if cuenta is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cuenta destino activa no encontrada")
+    titular = f"{cuenta.socio.nombre} {cuenta.socio.apellido}".strip()
+    return DestinatarioPreviewOut(
+        cuenta_id=cuenta.id,
+        numero=cuenta.numero,
+        tipo_producto=cuenta.tipo_producto,
+        moneda_codigo=cuenta.moneda.codigo_iso if cuenta.moneda else "BOB",
+        titular=titular,
+    )
+
+
+@router.post(
+    "/transferencias/terceros",
+    response_model=TransferenciaTerceroOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="Transferir saldo a otro socio de la misma cooperativa (directo o QR)",
+)
+def transferir_a_tercero(
+    body: TransferenciaTerceroCreate,
+    request: Request,
+    usuario: Usuario = Depends(get_current_user),
+    socio: Socio = Depends(get_current_socio),
+    db: Session = Depends(get_db),
+    _feature: Usuario = Depends(require_feature("banca_movil")),
+):
+    destino_row = db.execute(
+        select(CuentaAhorro)
+        .join(Socio, Socio.id == CuentaAhorro.socio_id)
+        .where(
+            CuentaAhorro.numero == body.numero_cuenta_destino.strip(),
+            Socio.cooperativa_id == socio.cooperativa_id,
+        )
+    ).scalar_one_or_none()
+    if destino_row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cuenta destino no encontrada en tu cooperativa")
+    if destino_row.id == body.cuenta_origen_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="La cuenta de origen y destino deben ser distintas")
+
+    origen_check = db.execute(
+        select(CuentaAhorro.id).where(CuentaAhorro.id == body.cuenta_origen_id, CuentaAhorro.socio_id == socio.id)
+    ).scalar_one_or_none()
+    if origen_check is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cuenta origen no encontrada")
+
+    cuenta_origen, cuenta_destino = _lock_par_cuentas(db, body.cuenta_origen_id, destino_row.id)
+    if cuenta_origen.estado != "ACTIVA" or cuenta_destino.estado != "ACTIVA":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Ambas cuentas deben estar activas")
+    if cuenta_origen.moneda_id != cuenta_destino.moneda_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Las cuentas deben tener la misma moneda")
+    if body.monto > cuenta_origen.saldo_disponible:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Saldo insuficiente")
+
+    cuenta_origen.saldo_disponible = cuenta_origen.saldo_disponible - body.monto
+    cuenta_destino.saldo_disponible = cuenta_destino.saldo_disponible + body.monto
+
+    glosa_final = body.glosa.strip() if body.glosa and body.glosa.strip() else f"Transferencia a {cuenta_destino.numero}"
+    salida_id, entrada_id, fecha_hora = _registrar_transferencia(
+        db,
+        cuenta_origen=cuenta_origen,
+        cuenta_destino=cuenta_destino,
+        monto=body.monto,
+        glosa=glosa_final,
+        usuario=usuario,
+        request=request,
+    )
+    receipt = issue_receipt(
+        db,
+        receipt_type="TRANSFERENCIA",
+        cooperative_id=socio.cooperativa_id,
+        member_id=socio.id,
+        user_id=usuario.id,
+        amount=body.monto,
+        currency=cuenta_origen.moneda.codigo_iso,
+        source_account_id=cuenta_origen.id,
+        destination_account_id=cuenta_destino.id,
+        outgoing_transaction_id=salida_id,
+        incoming_transaction_id=entrada_id,
+        description=glosa_final,
+        request=request,
+    )
+    receipt_data = receipt_payload(
+        receipt, source_number=cuenta_origen.numero, destination_number=cuenta_destino.numero
+    )
+
+    socio_destino = db.get(Socio, cuenta_destino.socio_id)
+    titular_destino = f"{socio_destino.nombre} {socio_destino.apellido}".strip() if socio_destino else cuenta_destino.numero
+    if socio_destino and socio_destino.usuario_id is not None and socio_destino.id != socio.id:
+        msg = (
+            f"Recibiste {body.monto:.2f} {cuenta_origen.moneda.codigo_iso} en tu cuenta "
+            f"{cuenta_destino.numero} de {socio.nombre} {socio.apellido}."
+        )
+        notif = Notificacion(
+            cooperativa_id=socio.cooperativa_id,
+            tipo="TRANSACCION",
+            titulo="Transferencia recibida",
+            mensaje=msg,
+            destino="SOCIO",
+            usuario_id=usuario.id,
+            total_destinatarios=1,
+        )
+        notif.destinatarios = [
+            NotificacionDestinatario(socio_id=socio_destino.id, usuario_id=socio_destino.usuario_id, mensaje=msg)
+        ]
+        db.add(notif)
+
+    db.commit()
+    cuenta_origen_out = db.execute(
+        select(CuentaAhorro).options(joinedload(CuentaAhorro.moneda)).where(CuentaAhorro.id == cuenta_origen.id)
+    ).scalar_one()
+
+    return TransferenciaTerceroOut(
+        transaccion_salida_id=salida_id,
+        transaccion_entrada_id=entrada_id,
+        cuenta_origen=CuentaAhorroOut.model_validate(cuenta_origen_out),
+        numero_cuenta_destino=cuenta_destino.numero,
+        titular_destino=titular_destino,
+        monto=body.monto,
+        glosa=glosa_final,
+        fecha_hora=fecha_hora,
+        comprobante=receipt_data,
+    )

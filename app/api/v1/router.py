@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from app.api.v1.endpoints import admin, ahorros, auth, backups, caja, chatbot, cooperativas, creditos, dpf, socios_kyc, uif, socio, plan_cuentas, comprobantes, libros, estados_financieros, reportes, informes_asfi, verificacion_comprobantes, suscripciones, notificaciones, feedback, dashboard, reclamos, reprogramaciones
+from app.api.v1.endpoints import admin, ahorros, auth, backups, caja, chatbot, cooperativas, creditos, dpf, socios_kyc, uif, socio, plan_cuentas, comprobantes, libros, estados_financieros, reportes, informes_asfi, verificacion_comprobantes, suscripciones, notificaciones, feedback, dashboard, reclamos, reprogramaciones, metas_ahorro, turnos
 
 api_router = APIRouter()
 api_router.include_router(auth.router, prefix="/auth", tags=["auth"])
@@ -30,3 +30,6 @@ api_router.include_router(verificacion_comprobantes.router, prefix="/verificacio
 api_router.include_router(notificaciones.router, prefix="/notificaciones", tags=["notificaciones"])
 api_router.include_router(feedback.router, prefix="/feedback", tags=["feedback"])
 api_router.include_router(dashboard.router, prefix="/dashboard", tags=["dashboard"])
+api_router.include_router(metas_ahorro.router, prefix="/socio", tags=["metas-ahorro"])
+api_router.include_router(turnos.socio_router, prefix="/socio", tags=["turnos-socio"])
+api_router.include_router(turnos.router, prefix="/turnos", tags=["turnos-staff"])
