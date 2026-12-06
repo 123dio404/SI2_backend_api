@@ -1484,9 +1484,6 @@ class ReprogramacionCredito(Base):
     fecha_resolucion = mapped_column(TIMESTAMP(timezone=True))
 
     credito: Mapped["Credito"] = relationship()
-    cuota: Mapped["TablaAmortizacion | None"] = relationship()
-    usuario_cierre: Mapped["Usuario | None"] = relationship(foreign_keys=[usuario_cierre_id])
-    gestion: Mapped["GestionCobranza | None"] = relationship(foreign_keys=[gestion_id])
 
 
 class MetaAhorro(Base):
