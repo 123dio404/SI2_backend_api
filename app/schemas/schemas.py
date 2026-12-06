@@ -1381,6 +1381,42 @@ class TransferenciaOut(BaseModel):
     comprobante: dict | None = None
 
 
+class DestinatarioPreviewOut(BaseModel):
+    cuenta_id: int
+    numero: str
+    tipo_producto: str
+    moneda_codigo: str
+    titular: str
+
+
+class CuentaQrOut(BaseModel):
+    cuenta_id: int
+    numero: str
+    titular: str
+    moneda_codigo: str
+    cooperativa_id: int
+    qr_payload: str
+
+
+class TransferenciaTerceroCreate(BaseModel):
+    cuenta_origen_id: int = Field(..., ge=1)
+    numero_cuenta_destino: str = Field(..., min_length=3, max_length=40)
+    monto: Decimal = Field(..., gt=0, max_digits=12, decimal_places=2)
+    glosa: str | None = Field(None, max_length=255)
+
+
+class TransferenciaTerceroOut(BaseModel):
+    transaccion_salida_id: int
+    transaccion_entrada_id: int
+    cuenta_origen: CuentaAhorroOut
+    numero_cuenta_destino: str
+    titular_destino: str
+    monto: Decimal
+    glosa: str | None = None
+    fecha_hora: datetime
+    comprobante: dict | None = None
+
+
 class DPFCreate(BaseModel):
     socio_id: int = Field(..., ge=1)
     monto: Decimal = Field(..., gt=0, max_digits=12, decimal_places=2)
