@@ -9,10 +9,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
-from app.api.v1.deps import get_current_socio, get_current_user, get_db
+from app.api.v1.deps import get_current_socio, get_current_user, get_db, require_feature
 from app.core.bitacora import registrar_accion
 from app.models.models import CuentaAhorro, MetaAhorro, MetaAhorroAporte, Socio, Usuario
-from app.services.suscripciones import require_feature
 
 router = APIRouter()
 
@@ -271,3 +270,4 @@ def liberar_meta_ahorro(
         .scalar_one()
     )
     return _serialize_meta(meta_out)
+
