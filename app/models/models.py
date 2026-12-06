@@ -1031,6 +1031,9 @@ class AlertaCredito(Base):
     comentario_cierre: Mapped[str | None] = mapped_column(Text)
     gestion_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("historial_gestion_de_cobranza.id"))
     credito: Mapped["Credito"] = relationship()
+    cuota: Mapped["TablaAmortizacion | None"] = relationship()
+    usuario_cierre: Mapped["Usuario | None"] = relationship(foreign_keys=[usuario_cierre_id])
+    gestion: Mapped["GestionCobranza | None"] = relationship(foreign_keys=[gestion_id])
 
 
 class MetaAhorro(Base):
@@ -1109,9 +1112,6 @@ class TurnoAtencion(Base):
 
     socio: Mapped["Socio | None"] = relationship()
     atendido_por: Mapped["Usuario | None"] = relationship(foreign_keys=[atendido_por_id])
-    cuota: Mapped["TablaAmortizacion | None"] = relationship()
-    usuario_cierre: Mapped["Usuario | None"] = relationship(foreign_keys=[usuario_cierre_id])
-    gestion: Mapped["GestionCobranza | None"] = relationship(foreign_keys=[gestion_id])
 
 
 class OfertaRecredito(Base):
@@ -1484,6 +1484,9 @@ class ReprogramacionCredito(Base):
     fecha_resolucion = mapped_column(TIMESTAMP(timezone=True))
 
     credito: Mapped["Credito"] = relationship()
+    cuota: Mapped["TablaAmortizacion | None"] = relationship()
+    usuario_cierre: Mapped["Usuario | None"] = relationship(foreign_keys=[usuario_cierre_id])
+    gestion: Mapped["GestionCobranza | None"] = relationship(foreign_keys=[gestion_id])
 
 
 class MetaAhorro(Base):
