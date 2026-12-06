@@ -27,8 +27,7 @@ def init_db() -> None:
                 IF EXISTS (
                     SELECT 1 FROM information_schema.tables WHERE table_name = 'solicitud_credito'
                 ) AND NOT EXISTS (
-                    SELECT 1 FROM information_schema.table_constraints
-                    WHERE table_name = 'solicitud_credito' AND constraint_name = 'uq_solicitud_credito_id_cooperativa'
+                    SELECT 1 FROM pg_class WHERE relname = 'uq_solicitud_credito_id_cooperativa'
                 ) THEN
                     ALTER TABLE solicitud_credito ADD CONSTRAINT uq_solicitud_credito_id_cooperativa UNIQUE (id, cooperativa_id);
                 END IF;
@@ -36,8 +35,7 @@ def init_db() -> None:
                 IF EXISTS (
                     SELECT 1 FROM information_schema.tables WHERE table_name = 'usuario'
                 ) AND NOT EXISTS (
-                    SELECT 1 FROM information_schema.table_constraints
-                    WHERE table_name = 'usuario' AND constraint_name = 'uq_usuario_id_cooperativa'
+                    SELECT 1 FROM pg_class WHERE relname = 'uq_usuario_id_cooperativa'
                 ) THEN
                     ALTER TABLE usuario ADD CONSTRAINT uq_usuario_id_cooperativa UNIQUE (id, cooperativa_id);
                 END IF;
