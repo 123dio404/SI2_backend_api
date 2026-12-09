@@ -14,6 +14,7 @@ import httpx
 from sqlalchemy import select
 
 from app.core.bitacora import registrar_accion
+from app.core.config import settings
 from app.db.session import SessionLocal
 from app.models.models import Backup, Rol, Usuario
 
@@ -95,8 +96,21 @@ def _redact_pg_dump_stderr(stderr, database_url: str, password: str | None) -> s
 
 
 class SupabaseStorage:
+    LOCAL_ROOT = "/app/storage"
+
     def __init__(self, base_url: str, service_key: str, bucket: str):
         self.base_url, self.service_key, self.bucket = base_url.rstrip("/"), service_key, bucket
+
+    @property
+    def _is_local(self) -> bool:
+        return not self.base_url or not self.service_key
+
+    def _local_path(self, key: str) -> str:
+        base = os.path.abspath(os.path.join(self.LOCAL_ROOT, self.bucket))
+        target = os.path.abspath(os.path.join(base, key.lstrip("/")))
+        if not target.startswith(base + os.sep) and target != base:
+            raise ValueError("Invalid storage key")
+        return target
 
     def _request(self, method, path, **kwargs):
         headers = {"Authorization": f"Bearer {self.service_key}", "apikey": self.service_key}
@@ -115,11 +129,25 @@ class SupabaseStorage:
         source: str,
         content_type: str = "application/octet-stream",
     ) -> None:
+        if self._is_local:
+            import shutil
+            dest = self._local_path(key)
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            shutil.copyfile(source, dest)
+            return
         with open(source, "rb") as stream:
             self._request("POST", f"/object/{quote(self.bucket)}/{quote(key, safe='/')}",
                           content=stream, headers={"Content-Type": content_type, "x-upsert": "false"})
 
     def signed_url(self, key: str, expires_in: int) -> str:
+        if self._is_local:
+            import hmac
+            import time
+            exp = int(time.time()) + max(1, int(expires_in))
+            payload = f"{self.bucket}/{key}:{exp}".encode("utf-8")
+            sig = hmac.new(settings.SECRET_KEY.encode("utf-8"), payload, hashlib.sha256).hexdigest()
+            api_base = settings.PUBLIC_API_URL.rstrip("/")
+            return f"{api_base}/backups/local/{quote(self.bucket)}/{quote(key, safe='/')}?exp={exp}&sig={sig}"
         response = self._request(
             "POST", f"/object/sign/{quote(self.bucket)}/{quote(key, safe='/')}",
             json={"expiresIn": expires_in},
@@ -130,6 +158,11 @@ class SupabaseStorage:
         return signed if signed.startswith("http") else f"{self.base_url}/storage/v1{signed}"
 
     def delete(self, key: str) -> None:
+        if self._is_local:
+            dest = self._local_path(key)
+            if os.path.exists(dest):
+                os.remove(dest)
+            return
         self._request("DELETE", f"/object/{quote(self.bucket)}", json={"prefixes": [key]})
 
 

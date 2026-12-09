@@ -1,9 +1,13 @@
 """SUPERADMIN backup operations and authenticated scheduled trigger."""
 
+import hashlib
 import hmac
+import os
+import time
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, status
+from fastapi.responses import FileResponse
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
@@ -91,6 +95,26 @@ def list_backups(
     if estado:
         query = query.where(Backup.estado == estado)
     return [_body(row) for row in db.execute(query).scalars().all()]
+
+
+@router.get("/local/{bucket}/{key:path}")
+def serve_local_storage(
+    bucket: str,
+    key: str,
+    exp: int = Query(...),
+    sig: str = Query(...),
+):
+    if int(time.time()) > exp:
+        raise HTTPException(status_code=403, detail="Enlace expirado")
+    payload = f"{bucket}/{key}:{exp}".encode("utf-8")
+    expected = hmac.new(settings.SECRET_KEY.encode("utf-8"), payload, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected, sig):
+        raise HTTPException(status_code=403, detail="Firma inválida")
+    storage = SupabaseStorage("", "", bucket)
+    path = storage._local_path(key)
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="Archivo no encontrado")
+    return FileResponse(path)
 
 
 @router.get("/{backup_id}")
