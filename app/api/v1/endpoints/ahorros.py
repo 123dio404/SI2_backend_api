@@ -756,7 +756,7 @@ def transferir_a_tercero(
         )
         notif = Notificacion(
             cooperativa_id=socio.cooperativa_id,
-            tipo="TRANSACCION",
+            tipo="AVISO",
             titulo="Transferencia recibida",
             mensaje=msg,
             destino="SOCIO",
