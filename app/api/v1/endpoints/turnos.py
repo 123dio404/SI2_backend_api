@@ -169,9 +169,8 @@ def cancelar_turno_socio(
 ):
     turno = db.execute(
         select(TurnoAtencion)
-        .options(joinedload(TurnoAtencion.socio))
         .where(TurnoAtencion.id == turno_id, TurnoAtencion.socio_id == socio.id)
-        .with_for_update()
+        .with_for_update(of=TurnoAtencion)
     ).scalar_one_or_none()
     if turno is None:
         raise HTTPException(status_code=404, detail="Turno no encontrado")
@@ -227,7 +226,6 @@ def llamar_siguiente_turno(
     coop_id = _validar_staff_turnos(usuario)
     siguiente = db.execute(
         select(TurnoAtencion)
-        .options(joinedload(TurnoAtencion.socio))
         .where(
             TurnoAtencion.cooperativa_id == coop_id,
             TurnoAtencion.fecha_dia == date.today(),
@@ -235,7 +233,7 @@ def llamar_siguiente_turno(
             TurnoAtencion.estado == "EN_ESPERA",
         )
         .order_by(TurnoAtencion.id.asc())
-        .with_for_update(skip_locked=True)
+        .with_for_update(of=TurnoAtencion, skip_locked=True)
         .limit(1)
     ).scalar_one_or_none()
     if siguiente is None:
@@ -268,9 +266,8 @@ def finalizar_turno(
     coop_id = _validar_staff_turnos(usuario)
     turno = db.execute(
         select(TurnoAtencion)
-        .options(joinedload(TurnoAtencion.socio))
         .where(TurnoAtencion.id == turno_id, TurnoAtencion.cooperativa_id == coop_id)
-        .with_for_update()
+        .with_for_update(of=TurnoAtencion)
     ).scalar_one_or_none()
     if turno is None:
         raise HTTPException(status_code=404, detail="Turno no encontrado")
@@ -291,3 +288,4 @@ def finalizar_turno(
     )
     db.commit()
     return _serialize_turno(db, turno)
+

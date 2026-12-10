@@ -425,6 +425,24 @@ def _lock_cuentas_propias(
     return cuentas[cuenta_origen_id], cuentas[cuenta_destino_id]
 
 
+def _lock_par_cuentas(
+    db: Session, cuenta_origen_id: int, cuenta_destino_id: int
+) -> tuple[CuentaAhorro, CuentaAhorro]:
+    """Bloquea (`FOR UPDATE`) dos cuentas de ahorro cualesquiera en orden
+    ascendente por `id` para transferencias a terceros sin deadlocks."""
+    cuentas: dict[int, CuentaAhorro] = {}
+    for cuenta_id in sorted([cuenta_origen_id, cuenta_destino_id]):
+        cuenta = db.execute(
+            select(CuentaAhorro)
+            .where(CuentaAhorro.id == cuenta_id)
+            .with_for_update(of=CuentaAhorro)
+        ).scalar_one_or_none()
+        if cuenta is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cuenta no encontrada")
+        cuentas[cuenta_id] = cuenta
+    return cuentas[cuenta_origen_id], cuentas[cuenta_destino_id]
+
+
 def _registrar_transferencia(
     db: Session,
     *,

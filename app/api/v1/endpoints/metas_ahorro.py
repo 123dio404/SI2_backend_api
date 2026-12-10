@@ -153,7 +153,7 @@ def aportar_meta_ahorro(
     meta = db.execute(
         select(MetaAhorro)
         .where(MetaAhorro.id == meta_id, MetaAhorro.socio_id == socio.id)
-        .with_for_update()
+        .with_for_update(of=MetaAhorro)
     ).scalar_one_or_none()
     if meta is None:
         raise HTTPException(status_code=404, detail="Meta de ahorro no encontrada")
@@ -162,9 +162,8 @@ def aportar_meta_ahorro(
 
     cuenta = db.execute(
         select(CuentaAhorro)
-        .options(joinedload(CuentaAhorro.moneda))
         .where(CuentaAhorro.id == meta.cuenta_ahorro_id, CuentaAhorro.socio_id == socio.id)
-        .with_for_update()
+        .with_for_update(of=CuentaAhorro)
     ).scalar_one_or_none()
     if cuenta is None or cuenta.estado != "ACTIVA":
         raise HTTPException(status_code=400, detail="La cuenta vinculada no está activa")
@@ -224,7 +223,7 @@ def liberar_meta_ahorro(
     meta = db.execute(
         select(MetaAhorro)
         .where(MetaAhorro.id == meta_id, MetaAhorro.socio_id == socio.id)
-        .with_for_update()
+        .with_for_update(of=MetaAhorro)
     ).scalar_one_or_none()
     if meta is None:
         raise HTTPException(status_code=404, detail="Meta de ahorro no encontrada")
@@ -234,7 +233,7 @@ def liberar_meta_ahorro(
     cuenta = db.execute(
         select(CuentaAhorro)
         .where(CuentaAhorro.id == meta.cuenta_ahorro_id, CuentaAhorro.socio_id == socio.id)
-        .with_for_update()
+        .with_for_update(of=CuentaAhorro)
     ).scalar_one_or_none()
     if cuenta is None:
         raise HTTPException(status_code=404, detail="Cuenta vinculada no encontrada")
